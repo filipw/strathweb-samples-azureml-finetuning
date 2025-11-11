@@ -1,17 +1,15 @@
 import argparse
 import os
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List
 
 import torch
-from diffusers import FluxPipeline, AutoencoderKL
-from diffusers.training_utils import compute_snr
+from diffusers import FluxPipeline
 from peft import LoraConfig, get_peft_model
 from torch.utils.data import Dataset, DataLoader
 from PIL import Image
 import torchvision.transforms as transforms
 from tqdm import tqdm
-import math
 
 
 class FluxFineTuneDataset(Dataset):
@@ -147,6 +145,7 @@ def main():
     text_encoder_2 = pipe.text_encoder_2
     tokenizer = pipe.tokenizer
     tokenizer_2 = pipe.tokenizer_2
+    scheduler = pipe.scheduler
     
     # Move to device
     transformer = transformer.to(device)
@@ -183,7 +182,6 @@ def main():
     # Training loop
     print("\nStarting training...")
     global_step = 0
-    total_steps = len(dataloader) * args.epochs
     
     transformer.train()
     
@@ -243,11 +241,11 @@ def main():
             
             # Sample timesteps
             timesteps = torch.randint(
-                0, pipe.scheduler.config.num_train_timesteps, (bsz,), device=device
+                0, scheduler.config.num_train_timesteps, (bsz,), device=device
             ).long()
             
             # Add noise to latents
-            noisy_latents = pipe.scheduler.add_noise(latents, noise, timesteps)
+            noisy_latents = scheduler.add_noise(latents, noise, timesteps)
             
             # Predict noise
             model_pred = transformer(
@@ -258,14 +256,8 @@ def main():
                 return_dict=False,
             )[0]
             
-            # Calculate loss
-            if pipe.scheduler.config.prediction_type == "epsilon":
-                target = noise
-            elif pipe.scheduler.config.prediction_type == "v_prediction":
-                target = pipe.scheduler.get_velocity(latents, noise, timesteps)
-            else:
-                raise ValueError(f"Unknown prediction type {pipe.scheduler.config.prediction_type}")
-            
+            # Calculate loss (using epsilon prediction for Flux)
+            target = noise
             loss = torch.nn.functional.mse_loss(model_pred.float(), target.float(), reduction="mean")
             
             # Backward pass
