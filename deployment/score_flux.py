@@ -1,6 +1,5 @@
 import os
 import json
-import pandas as pd
 from diffusers import FluxPipeline
 import torch
 from PIL import Image
@@ -41,83 +40,77 @@ def image_to_base64(image: Image.Image) -> str:
     return img_str
 
 
-def run(mini_batch):
+def run(raw_data):
     """
-    Process batch of prompts and generate images.
+    Process a single request and generate an image.
     
-    Expected input format (JSONL):
-    {"prompt": "a photo of filipw in a suit", "num_inference_steps": 50, "guidance_scale": 7.5}
+    Expected input format (JSON):
+    {
+        "prompt": "a photo of filipw in a suit",
+        "num_inference_steps": 50,
+        "guidance_scale": 7.5,
+        "height": 512,
+        "width": 512,
+        "seed": 42
+    }
     
-    Output format (JSONL):
-    {"prompt": "...", "image_base64": "...", "seed": 42}
+    Output format (JSON):
+    {
+        "prompt": "...",
+        "image_base64": "...",
+        "seed": 42
+    }
     """
-    output_dir = os.environ.get("AZUREML_BI_OUTPUT_PATH")
-    output_file_path = os.path.join(output_dir, "generated_images.jsonl")
-    
-    processed_files = []
-    
-    with open(output_file_path, 'w', encoding="utf-8") as out_f:
-        for file_path in mini_batch:
-            print(f"Processing file: {file_path}")
-            
-            with open(file_path, 'r', encoding="utf-8") as in_f:
-                for line_num, line in enumerate(in_f, 1):
-                    try:
-                        data = json.loads(line)
-                        prompt = data.get("prompt", "")
-                        
-                        if not prompt:
-                            print(f"Warning: Empty prompt in line {line_num}, skipping")
-                            continue
-                        
-                        # Get generation parameters
-                        num_inference_steps = data.get("num_inference_steps", 50)
-                        guidance_scale = data.get("guidance_scale", 7.5)
-                        height = data.get("height", 512)
-                        width = data.get("width", 512)
-                        seed = data.get("seed", 42)
-                        
-                        print(f"Generating image for prompt: '{prompt}'")
-                        
-                        # Set seed for reproducibility
-                        generator = torch.Generator(device=pipe.device).manual_seed(seed)
-                        
-                        # Generate image
-                        with torch.no_grad():
-                            image = pipe(
-                                prompt=prompt,
-                                height=height,
-                                width=width,
-                                num_inference_steps=num_inference_steps,
-                                guidance_scale=guidance_scale,
-                                generator=generator,
-                            ).images[0]
-                        
-                        # Convert image to base64
-                        image_base64 = image_to_base64(image)
-                        
-                        # Prepare result
-                        result = {
-                            "prompt": prompt,
-                            "image_base64": image_base64,
-                            "seed": seed,
-                            "num_inference_steps": num_inference_steps,
-                            "guidance_scale": guidance_scale,
-                            "height": height,
-                            "width": width,
-                        }
-                        
-                        out_f.write(json.dumps(result, ensure_ascii=False) + '\n')
-                        print(f"Successfully generated image for prompt: '{prompt}'")
-                        
-                    except Exception as e:
-                        print(f"Error processing line {line_num}: {str(e)}")
-                        continue
-            
-            processed_files.append({"file_processed": file_path, "status": "success"})
-    
-    return pd.DataFrame(processed_files)
+    try:
+        # Parse input
+        data = json.loads(raw_data)
+        prompt = data.get("prompt", "")
+        
+        if not prompt:
+            return json.dumps({"error": "Empty prompt provided"})
+        
+        # Get generation parameters with defaults
+        num_inference_steps = data.get("num_inference_steps", 50)
+        guidance_scale = data.get("guidance_scale", 7.5)
+        height = data.get("height", 512)
+        width = data.get("width", 512)
+        seed = data.get("seed", 42)
+        
+        print(f"Generating image for prompt: '{prompt}'")
+        
+        # Set seed for reproducibility
+        generator = torch.Generator(device=pipe.device).manual_seed(seed)
+        
+        # Generate image
+        with torch.no_grad():
+            image = pipe(
+                prompt=prompt,
+                height=height,
+                width=width,
+                num_inference_steps=num_inference_steps,
+                guidance_scale=guidance_scale,
+                generator=generator,
+            ).images[0]
+        
+        # Convert image to base64
+        image_base64 = image_to_base64(image)
+        
+        # Prepare result
+        result = {
+            "prompt": prompt,
+            "image_base64": image_base64,
+            "seed": seed,
+            "num_inference_steps": num_inference_steps,
+            "guidance_scale": guidance_scale,
+            "height": height,
+            "width": width,
+        }
+        
+        print(f"Successfully generated image for prompt: '{prompt}'")
+        return json.dumps(result)
+        
+    except Exception as e:
+        error_msg = f"Error processing request: {str(e)}"
+        print(error_msg)
+        return json.dumps({"error": error_msg})
 
-
-# Initialize on module load
-init()

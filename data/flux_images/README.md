@@ -27,6 +27,6 @@ During training, the script will:
 
 The placeholder image files are not included in the repository. You should:
 1. Replace the placeholder references with actual 24 images of the person "filipw"
-2. Ensure images are in JPG format
-3. Recommended resolution: 512x512 or 1024x1024
+2. Ensure images are in JPG or PNG format
+3. Resolution: Minimum 512x512 (square/quadratic images). The training script will automatically resize and center crop to the target resolution.
 4. Images should show the person in various poses, lighting conditions, and settings
