@@ -126,6 +126,20 @@ Key parameters in the Flux training script (optimized for face learning):
 - `--lora_rank` (default: 16): LoRA rank (16 for faces, 32-64 for complex styles)
 - `--hf_token`: Hugging Face token for model access (required)
 
+### Validation During Training
+
+The training script generates validation images at regular intervals to monitor progress:
+
+- `--validation_steps` (default: 100): Generate validation images every N steps
+- `--num_validation_images` (default: 3): Number of validation images per checkpoint
+- `--validation_prompts`: List of prompts for validation (default: "a photo of filipw", "filipw wearing a suit", "portrait of filipw")
+
+Validation images are saved to `model_output/validation_images/step_N/` and allow you to:
+- Monitor training progress visually
+- Detect overfitting or quality degradation early
+- Stop training if results go in the wrong direction
+- Choose the best checkpoint based on visual quality
+
 ## Inference
 
 After fine-tuning, you can generate images using prompts like:

@@ -12,6 +12,50 @@ import torchvision.transforms as transforms
 from tqdm import tqdm
 
 
+def generate_validation_images(
+    pipe,
+    prompts: List[str],
+    output_dir: str,
+    step: int,
+    num_images: int = 3,
+    height: int = 512,
+    width: int = 512,
+):
+    """Generate validation images to monitor training progress."""
+    validation_dir = os.path.join(output_dir, "validation_images")
+    os.makedirs(validation_dir, exist_ok=True)
+    
+    step_dir = os.path.join(validation_dir, f"step_{step}")
+    os.makedirs(step_dir, exist_ok=True)
+    
+    pipe.eval()
+    
+    for i, prompt in enumerate(prompts[:num_images]):
+        try:
+            # Generate image
+            generator = torch.Generator(device=pipe.device).manual_seed(42 + i)
+            
+            with torch.no_grad():
+                image = pipe(
+                    prompt=prompt,
+                    height=height,
+                    width=width,
+                    num_inference_steps=20,  # Fewer steps for faster validation
+                    guidance_scale=7.5,
+                    generator=generator,
+                ).images[0]
+            
+            # Save image
+            image_path = os.path.join(step_dir, f"image_{i}_{prompt.replace(' ', '_')[:30]}.png")
+            image.save(image_path)
+            print(f"  Saved validation image: {image_path}")
+            
+        except Exception as e:
+            print(f"  Error generating validation image for '{prompt}': {str(e)}")
+    
+    pipe.train()
+
+
 class FluxFineTuneDataset(Dataset):
     """Dataset for Flux fine-tuning with images and captions."""
     
@@ -97,6 +141,13 @@ def main():
                         help="Save merged LoRA weights into base model")
     parser.add_argument("--hf_token", type=str, default=None,
                         help="Hugging Face token for accessing gated models")
+    parser.add_argument("--validation_prompts", type=str, nargs='+', 
+                        default=["a photo of filipw", "filipw wearing a suit", "portrait of filipw"],
+                        help="Prompts for validation image generation")
+    parser.add_argument("--validation_steps", type=int, default=100,
+                        help="Generate validation images every N steps")
+    parser.add_argument("--num_validation_images", type=int, default=3,
+                        help="Number of validation images to generate per checkpoint")
     
     args = parser.parse_args()
     
@@ -290,6 +341,33 @@ def main():
             avg_loss = (total_loss * args.gradient_accumulation_steps) / 10
             progress_bar.set_postfix({"loss": f"{avg_loss:.4f}", "step": global_step})
             total_loss = 0.0
+        
+        # Generate validation images
+        if global_step % args.validation_steps == 0 and global_step > 0:
+            print(f"\n[Step {global_step}] Generating validation images...")
+            
+            # Temporarily reconstruct the full pipeline for inference
+            temp_pipe = FluxPipeline(
+                transformer=transformer,
+                scheduler=scheduler,
+                vae=vae,
+                text_encoder=text_encoder,
+                text_encoder_2=text_encoder_2,
+                tokenizer=tokenizer,
+                tokenizer_2=tokenizer_2,
+            )
+            
+            generate_validation_images(
+                pipe=temp_pipe,
+                prompts=args.validation_prompts,
+                output_dir=args.model_output,
+                step=global_step,
+                num_images=args.num_validation_images,
+                height=512,  # Use smaller resolution for validation
+                width=512,
+            )
+            
+            print(f"[Step {global_step}] Validation images saved. Resuming training...")
     
     progress_bar.close()
     print("\nTraining completed!")
