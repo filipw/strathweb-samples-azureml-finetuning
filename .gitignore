@@ -2,3 +2,6 @@
 batch_results/
 .venv
 __pycache__/
+data/flux_images/*.jpg
+data/flux_images/*.png
+generated_images/
