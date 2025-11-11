@@ -81,20 +81,22 @@ def main():
                         help="File containing image captions (filename|caption format)")
     parser.add_argument("--model_output", type=str, required=True, 
                         help="Directory to save the fine-tuned model")
-    parser.add_argument("--resolution", type=int, default=512, 
-                        help="Image resolution for training")
-    parser.add_argument("--epochs", type=int, default=50, 
-                        help="Number of training epochs")
+    parser.add_argument("--resolution", type=int, default=1024, 
+                        help="Image resolution for training (recommended: 1024 for faces)")
+    parser.add_argument("--max_train_steps", type=int, default=1000, 
+                        help="Maximum number of training steps (recommended: 1000 for face learning)")
     parser.add_argument("--learning_rate", type=float, default=1e-4, 
-                        help="Learning rate")
+                        help="Learning rate (recommended: 1e-4 for faces)")
     parser.add_argument("--batch_size", type=int, default=1, 
                         help="Batch size for training")
     parser.add_argument("--gradient_accumulation_steps", type=int, default=4, 
                         help="Number of gradient accumulation steps")
     parser.add_argument("--lora_rank", type=int, default=16, 
-                        help="LoRA rank")
+                        help="LoRA rank (recommended: 16 for characters/faces, 32-64 for complex styles)")
     parser.add_argument("--save_merged_model", type=bool, default=True, 
                         help="Save merged LoRA weights into base model")
+    parser.add_argument("--hf_token", type=str, default=None,
+                        help="Hugging Face token for accessing gated models")
     
     args = parser.parse_args()
     
@@ -102,7 +104,7 @@ def main():
     print(f"  Model: {args.model_id}")
     print(f"  Image directory: {args.image_dir}")
     print(f"  Resolution: {args.resolution}")
-    print(f"  Epochs: {args.epochs}")
+    print(f"  Max training steps: {args.max_train_steps}")
     print(f"  Learning rate: {args.learning_rate}")
     print(f"  Batch size: {args.batch_size}")
     print(f"  Gradient accumulation: {args.gradient_accumulation_steps}")
@@ -129,9 +131,16 @@ def main():
     
     # Load Flux model
     print(f"\nLoading Flux model: {args.model_id}")
+    
+    # Prepare authentication kwargs
+    kwargs = {"torch_dtype": torch.bfloat16}
+    if args.hf_token:
+        kwargs["token"] = args.hf_token
+        print("Using Hugging Face authentication token")
+    
     pipe = FluxPipeline.from_pretrained(
         args.model_id,
-        torch_dtype=torch.bfloat16,
+        **kwargs
     )
     
     # Move components to GPU
@@ -185,97 +194,104 @@ def main():
     
     transformer.train()
     
-    for epoch in range(args.epochs):
-        print(f"\nEpoch {epoch + 1}/{args.epochs}")
-        epoch_loss = 0.0
-        progress_bar = tqdm(dataloader, desc=f"Epoch {epoch + 1}")
-        
-        for step, batch in enumerate(progress_bar):
-            pixel_values = batch['pixel_values'].to(device, dtype=torch.bfloat16)
-            captions = batch['captions']
-            
-            # Encode images to latents
-            with torch.no_grad():
-                latents = vae.encode(pixel_values).latent_dist.sample()
-                latents = latents * vae.config.scaling_factor
-            
-            # Encode text
-            with torch.no_grad():
-                text_inputs = tokenizer(
-                    captions,
-                    padding="max_length",
-                    max_length=tokenizer.model_max_length,
-                    truncation=True,
-                    return_tensors="pt",
-                ).to(device)
-                
-                text_inputs_2 = tokenizer_2(
-                    captions,
-                    padding="max_length",
-                    max_length=tokenizer_2.model_max_length,
-                    truncation=True,
-                    return_tensors="pt",
-                ).to(device)
-                
-                prompt_embeds = text_encoder(
-                    text_inputs.input_ids,
-                    output_hidden_states=True,
-                )
-                pooled_prompt_embeds = prompt_embeds[0]
-                prompt_embeds = prompt_embeds.hidden_states[-2]
-                
-                prompt_embeds_2 = text_encoder_2(
-                    text_inputs_2.input_ids,
-                    output_hidden_states=True,
-                )
-                pooled_prompt_embeds_2 = prompt_embeds_2[0]
-                prompt_embeds_2 = prompt_embeds_2.hidden_states[-2]
-                
-                # Concatenate embeddings
-                prompt_embeds = torch.cat([prompt_embeds, prompt_embeds_2], dim=-1)
-                pooled_prompt_embeds = torch.cat([pooled_prompt_embeds, pooled_prompt_embeds_2], dim=-1)
-            
-            # Sample noise
-            noise = torch.randn_like(latents)
-            bsz = latents.shape[0]
-            
-            # Sample timesteps
-            timesteps = torch.randint(
-                0, scheduler.config.num_train_timesteps, (bsz,), device=device
-            ).long()
-            
-            # Add noise to latents
-            noisy_latents = scheduler.add_noise(latents, noise, timesteps)
-            
-            # Predict noise
-            model_pred = transformer(
-                hidden_states=noisy_latents,
-                encoder_hidden_states=prompt_embeds,
-                pooled_projections=pooled_prompt_embeds,
-                timestep=timesteps,
-                return_dict=False,
-            )[0]
-            
-            # Calculate loss (using epsilon prediction for Flux)
-            target = noise
-            loss = torch.nn.functional.mse_loss(model_pred.float(), target.float(), reduction="mean")
-            
-            # Backward pass
-            loss = loss / args.gradient_accumulation_steps
-            loss.backward()
-            
-            epoch_loss += loss.item()
-            
-            if (step + 1) % args.gradient_accumulation_steps == 0:
-                optimizer.step()
-                optimizer.zero_grad()
-                global_step += 1
-            
-            progress_bar.set_postfix({"loss": loss.item() * args.gradient_accumulation_steps})
-        
-        avg_loss = epoch_loss / len(dataloader)
-        print(f"Epoch {epoch + 1} average loss: {avg_loss:.4f}")
+    # Create infinite dataloader by cycling through the dataset
+    from itertools import cycle
+    dataloader_iter = cycle(dataloader)
     
+    progress_bar = tqdm(range(args.max_train_steps), desc="Training")
+    total_loss = 0.0
+    
+    while global_step < args.max_train_steps:
+        batch = next(dataloader_iter)
+        pixel_values = batch['pixel_values'].to(device, dtype=torch.bfloat16)
+        captions = batch['captions']
+        
+        # Encode images to latents
+        with torch.no_grad():
+            latents = vae.encode(pixel_values).latent_dist.sample()
+            latents = latents * vae.config.scaling_factor
+        
+        # Encode text
+        with torch.no_grad():
+            text_inputs = tokenizer(
+                captions,
+                padding="max_length",
+                max_length=tokenizer.model_max_length,
+                truncation=True,
+                return_tensors="pt",
+            ).to(device)
+            
+            text_inputs_2 = tokenizer_2(
+                captions,
+                padding="max_length",
+                max_length=tokenizer_2.model_max_length,
+                truncation=True,
+                return_tensors="pt",
+            ).to(device)
+            
+            prompt_embeds = text_encoder(
+                text_inputs.input_ids,
+                output_hidden_states=True,
+            )
+            pooled_prompt_embeds = prompt_embeds[0]
+            prompt_embeds = prompt_embeds.hidden_states[-2]
+            
+            prompt_embeds_2 = text_encoder_2(
+                text_inputs_2.input_ids,
+                output_hidden_states=True,
+            )
+            pooled_prompt_embeds_2 = prompt_embeds_2[0]
+            prompt_embeds_2 = prompt_embeds_2.hidden_states[-2]
+            
+            # Concatenate embeddings
+            prompt_embeds = torch.cat([prompt_embeds, prompt_embeds_2], dim=-1)
+            pooled_prompt_embeds = torch.cat([pooled_prompt_embeds, pooled_prompt_embeds_2], dim=-1)
+        
+        # Sample noise
+        noise = torch.randn_like(latents)
+        bsz = latents.shape[0]
+        
+        # Sample timesteps
+        timesteps = torch.randint(
+            0, scheduler.config.num_train_timesteps, (bsz,), device=device
+        ).long()
+        
+        # Add noise to latents
+        noisy_latents = scheduler.add_noise(latents, noise, timesteps)
+        
+        # Predict noise
+        model_pred = transformer(
+            hidden_states=noisy_latents,
+            encoder_hidden_states=prompt_embeds,
+            pooled_projections=pooled_prompt_embeds,
+            timestep=timesteps,
+            return_dict=False,
+        )[0]
+        
+        # Calculate loss (using epsilon prediction for Flux)
+        target = noise
+        loss = torch.nn.functional.mse_loss(model_pred.float(), target.float(), reduction="mean")
+        
+        # Backward pass
+        loss = loss / args.gradient_accumulation_steps
+        loss.backward()
+        
+        total_loss += loss.item()
+        
+        if (global_step + 1) % args.gradient_accumulation_steps == 0:
+            optimizer.step()
+            optimizer.zero_grad()
+        
+        global_step += 1
+        progress_bar.update(1)
+        
+        # Update progress bar with loss
+        if global_step % 10 == 0:
+            avg_loss = (total_loss * args.gradient_accumulation_steps) / 10
+            progress_bar.set_postfix({"loss": f"{avg_loss:.4f}", "step": global_step})
+            total_loss = 0.0
+    
+    progress_bar.close()
     print("\nTraining completed!")
     
     # Save model

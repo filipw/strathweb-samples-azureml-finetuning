@@ -16,13 +16,20 @@ def init():
     
     base_path = os.getenv("AZUREML_MODEL_DIR")
     model_path = os.path.join(base_path, "model_output")
+    hf_token = os.getenv("HF_TOKEN")
     
     print(f"Loading Flux model from: {model_path}")
+    
+    # Prepare authentication kwargs
+    kwargs = {"torch_dtype": torch.bfloat16}
+    if hf_token:
+        kwargs["token"] = hf_token
+        print("Using Hugging Face authentication token")
     
     # Load the fine-tuned Flux pipeline
     pipe = FluxPipeline.from_pretrained(
         model_path,
-        torch_dtype=torch.bfloat16,
+        **kwargs
     )
     
     # Move to GPU if available
