@@ -1,0 +1,23 @@
+name: flux-finetune-env
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pytorch=2.3.1
+  - pytorch-cuda=12.1
+  - torchvision
+  - pip:
+    - transformers==4.49.0
+    - diffusers==0.31.0
+    - peft==0.14.0
+    - accelerate==1.5.2
+    - datasets==3.4.0
+    - sentencepiece==0.2.0
+    - Pillow==10.4.0
+    - safetensors==0.4.5
+    - azure-identity
+    - azure-storage-blob
+    - tqdm
