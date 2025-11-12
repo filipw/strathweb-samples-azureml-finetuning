@@ -126,17 +126,17 @@ def main():
     parser.add_argument("--model_output", type=str, required=True, 
                         help="Directory to save the fine-tuned model")
     parser.add_argument("--resolution", type=int, default=1024, 
-                        help="Image resolution for training (recommended: 1024 for faces)")
-    parser.add_argument("--max_train_steps", type=int, default=1000, 
-                        help="Maximum number of training steps (recommended: 1000 for face learning)")
-    parser.add_argument("--learning_rate", type=float, default=1e-4, 
-                        help="Learning rate (recommended: 1e-4 for faces)")
-    parser.add_argument("--batch_size", type=int, default=1, 
-                        help="Batch size for training")
+                        help="Image resolution for training (1024 recommended for faces on H100)")
+    parser.add_argument("--max_train_steps", type=int, default=1500, 
+                        help="Maximum number of training steps (1500-2000 recommended for 24 images on H100)")
+    parser.add_argument("--learning_rate", type=float, default=1.5e-4, 
+                        help="Learning rate (1.5e-4 recommended for rank 64+ on H100)")
+    parser.add_argument("--batch_size", type=int, default=4, 
+                        help="Batch size for training (4 recommended for H100)")
     parser.add_argument("--gradient_accumulation_steps", type=int, default=4, 
-                        help="Number of gradient accumulation steps")
-    parser.add_argument("--lora_rank", type=int, default=16, 
-                        help="LoRA rank (recommended: 16 for characters/faces, 32-64 for complex styles)")
+                        help="Number of gradient accumulation steps (effective batch: batch_size * gradient_accumulation_steps)")
+    parser.add_argument("--lora_rank", type=int, default=64, 
+                        help="LoRA rank (64 recommended for faces on H100, 128 for more detail)")
     parser.add_argument("--save_merged_model", type=bool, default=True, 
                         help="Save merged LoRA weights into base model")
     parser.add_argument("--hf_token", type=str, default=None,
@@ -144,8 +144,8 @@ def main():
     parser.add_argument("--validation_prompts", type=str, nargs='+', 
                         default=["a photo of filipw", "filipw wearing a suit", "portrait of filipw"],
                         help="Prompts for validation image generation")
-    parser.add_argument("--validation_steps", type=int, default=100,
-                        help="Generate validation images every N steps")
+    parser.add_argument("--validation_steps", type=int, default=250,
+                        help="Generate validation images every N steps (250-500 recommended)")
     parser.add_argument("--num_validation_images", type=int, default=3,
                         help="Number of validation images to generate per checkpoint")
     
