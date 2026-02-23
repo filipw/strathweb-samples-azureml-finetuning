@@ -2,3 +2,4 @@
 batch_results/
 .venv
 __pycache__/
+.DS_Store
